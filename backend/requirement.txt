@@ -17,3 +17,4 @@ chromadb langchain-chroma
 langchain-text-splitters 
 pypdf
 python-multipart
+Pillow

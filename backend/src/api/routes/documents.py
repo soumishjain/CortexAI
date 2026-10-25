@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.agents.rag.ingestion import ingest_pdf
 from src.db.models import Document
 from src.db.session import get_db
+from src.agents.rag.vector_store import delete_document_vectors
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
 
@@ -99,3 +101,92 @@ async def upload_document(
             temp_path.unlink()
 
         await file.close()
+
+
+router.get("/")
+async def list_documents(
+        db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Document).order_by(Document.created_at.desc())
+    )
+
+    documents = result.scalars().all()
+
+    return {
+        "total": len(documents),
+        "documents": [
+            {
+                "id": str(document.id),
+                "filename": document.filename,
+                "status": document.status,
+                "chunks_indexed": document.chunks_indexed,
+                "created_at": document.created_at,
+            }
+            for document in documents
+        ],
+    }
+
+@router.get("/{document_id}")
+async def get_document(
+    document_id: UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Document).where(Document.id == document_id)
+    )
+
+    document = result.scalar_one_or_none()
+
+    if document is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found.",
+        )
+
+    return {
+        "id": str(document.id),
+        "filename": document.filename,
+        "status": document.status,
+        "chunks_indexed": document.chunks_indexed,
+        "created_at": document.created_at,
+    }
+
+@router.delete("/{document_id}")
+async def delete_document(
+    document_id: UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Document).where(Document.id == document_id)
+    )
+    document = result.scalar_one_or_none()
+
+    if document is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found.",
+        )
+
+    try:
+        # Remove indexed chunks from Chroma.
+        delete_document_vectors(document_id)
+
+        # Remove document record from PostgreSQL.
+        await db.delete(document)
+        await db.commit()
+
+        return {
+            "message": "Document deleted successfully.",
+            "document_id": str(document_id),
+        }
+
+    except Exception as exc:
+        await db.rollback()
+        print(f"Document deletion error: {type(exc).__name__}")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to delete document.",
+        ) from exc
+

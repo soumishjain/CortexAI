@@ -41,3 +41,8 @@ def index_document(document_id: UUID, chunks: list) -> int:
     )
 
     return len(chunks)
+
+def delete_document_vectors(document_id: UUID) -> None:
+    vector_store.delete(
+        where={"document_id": str(document_id)}
+    )

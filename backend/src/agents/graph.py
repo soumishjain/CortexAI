@@ -8,20 +8,36 @@ from langgraph.graph import END, START, StateGraph
 from src.agents.router import route_query, answer_llm
 from src.agents.web_research import research_web
 from src.agents.rag.answer import answer_from_document
+from src.agents.vision import answer_image_question
 
 
 class AgentState(TypedDict):
     query: str
-    route: Literal["direct", "web_research", "document_rag"]
+    route: Literal[
+        "direct",
+        "web_research",
+        "document_rag",
+        "image_understanding",
+    ]
     reason: str
     answer: str
     context: list
     sources: list[dict[str, str]]
     document_id: str | None
+    image_bytes: bytes | None
+    image_mime_type: str | None
 
 
 async def router_node(state: AgentState) -> dict:
-    """Classify the query and select the appropriate agent."""
+    """Route image requests directly; classify all other queries."""
+
+    # An attached image takes priority over text-based routing.
+    if state.get("image_bytes"):
+        return {
+            "route": "image_understanding",
+            "reason": "An image was supplied with the request.",
+        }
+
     decision = await route_query(state["query"])
 
     return {
@@ -32,6 +48,7 @@ async def router_node(state: AgentState) -> dict:
 
 async def direct_answer_node(state: AgentState) -> dict:
     """Answer general questions using conversation context."""
+
     messages = [
         SystemMessage(
             content=(
@@ -44,8 +61,6 @@ async def direct_answer_node(state: AgentState) -> dict:
     ]
 
     messages.extend(state.get("context", []))
-
-    # Include the current query so the model can answer it.
     messages.append(HumanMessage(content=state["query"]))
 
     response = await answer_llm.ainvoke(messages)
@@ -75,6 +90,7 @@ async def direct_answer_node(state: AgentState) -> dict:
 
 async def web_research_node(state: AgentState) -> dict:
     """Research the web and generate a sourced answer."""
+
     result = await research_web(state["query"])
 
     return {
@@ -85,10 +101,15 @@ async def web_research_node(state: AgentState) -> dict:
 
 async def document_rag_node(state: AgentState) -> dict:
     """Answer questions using retrieved PDF content."""
+
     raw_document_id = state.get("document_id")
 
     try:
-        document_id = UUID(raw_document_id) if raw_document_id else None
+        document_id = (
+            UUID(raw_document_id)
+            if raw_document_id
+            else None
+        )
     except ValueError as exc:
         raise ValueError("Invalid document_id format.") from exc
 
@@ -103,10 +124,44 @@ async def document_rag_node(state: AgentState) -> dict:
     }
 
 
+async def image_understanding_node(state: AgentState) -> dict:
+    """Analyze an image and answer the user's question."""
+
+    image_bytes = state.get("image_bytes")
+    mime_type = state.get("image_mime_type")
+
+    if not image_bytes:
+        raise ValueError(
+            "Image data is required for image understanding."
+        )
+
+    if not mime_type:
+        raise ValueError(
+            "Image MIME type is required for image understanding."
+        )
+
+    answer = await answer_image_question(
+        image_bytes=image_bytes,
+        mime_type=mime_type,
+        question=state["query"],
+    )
+
+    return {
+        "answer": answer,
+        "sources": [],
+    }
+
+
 def select_route(
     state: AgentState,
-) -> Literal["direct", "web_research", "document_rag"]:
-    """Select the next graph node based on the router decision."""
+) -> Literal[
+    "direct",
+    "web_research",
+    "document_rag",
+    "image_understanding",
+]:
+    """Select the next node based on the routing decision."""
+
     return state["route"]
 
 
@@ -117,11 +172,12 @@ builder.add_node("router", router_node)
 builder.add_node("direct_answer", direct_answer_node)
 builder.add_node("web_research", web_research_node)
 builder.add_node("document_rag", document_rag_node)
+builder.add_node("image_understanding", image_understanding_node)
 
-# Start with query classification.
+# Start with routing.
 builder.add_edge(START, "router")
 
-# Route to the selected agent.
+# Route to the selected workflow.
 builder.add_conditional_edges(
     "router",
     select_route,
@@ -129,13 +185,14 @@ builder.add_conditional_edges(
         "direct": "direct_answer",
         "web_research": "web_research",
         "document_rag": "document_rag",
+        "image_understanding": "image_understanding",
     },
 )
 
-# All agents terminate the graph.
+# End each workflow after generating its response.
 builder.add_edge("direct_answer", END)
 builder.add_edge("web_research", END)
 builder.add_edge("document_rag", END)
+builder.add_edge("image_understanding", END)
 
-# Compile the graph.
 agent_graph = builder.compile()
