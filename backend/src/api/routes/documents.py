@@ -3,6 +3,9 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 from uuid import UUID
+from sqlalchemy import select
+from src.db.models import User
+from src.services.auth_service import get_current_user
 
 from fastapi import (
     APIRouter,
@@ -23,11 +26,11 @@ router = APIRouter(prefix="/documents", tags=["Documents"])
 
 MAX_FILE_SIZE = 20 * 1024 * 1024
 
-
 @router.post("/upload", status_code=status.HTTP_201_CREATED)
 async def upload_document(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     if not file.filename or Path(file.filename).suffix.lower() != ".pdf":
         raise HTTPException(
@@ -60,6 +63,7 @@ async def upload_document(
         # Create a stable document ID before indexing.
         document = Document(
             id=uuid4(),
+            user_id=current_user.id,
             filename=Path(file.filename).name,
             status="uploaded",
             chunks_indexed=0,
@@ -103,12 +107,15 @@ async def upload_document(
         await file.close()
 
 
-router.get("/")
+@router.get("/")
 async def list_documents(
-        db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     result = await db.execute(
-        select(Document).order_by(Document.created_at.desc())
+        select(Document)
+        .where(Document.user_id == current_user.id)
+        .order_by(Document.created_at.desc())
     )
 
     documents = result.scalars().all()
@@ -131,9 +138,14 @@ async def list_documents(
 async def get_document(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    
 ):
     result = await db.execute(
-        select(Document).where(Document.id == document_id)
+        select(Document).where(
+            Document.id == document_id,
+            Document.user_id == current_user.id,
+        )
     )
 
     document = result.scalar_one_or_none()
@@ -156,9 +168,13 @@ async def get_document(
 async def delete_document(
     document_id: UUID,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     result = await db.execute(
-        select(Document).where(Document.id == document_id)
+        select(Document).where(
+            Document.id == document_id,
+            Document.user_id == current_user.id,
+        )
     )
     document = result.scalar_one_or_none()
 

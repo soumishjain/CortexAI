@@ -9,15 +9,19 @@ from src.agents.router import route_query, answer_llm
 from src.agents.web_research import research_web
 from src.agents.rag.answer import answer_from_document
 from src.agents.vision import answer_image_question
+from src.agents.react_agent import run_react_agent
+from src.agents.planner import run_planner_executor
 
 
 class AgentState(TypedDict):
     query: str
     route: Literal[
+        "auto",
         "direct",
         "web_research",
         "document_rag",
         "image_understanding",
+        "react",
     ]
     reason: str
     answer: str
@@ -26,25 +30,38 @@ class AgentState(TypedDict):
     document_id: str | None
     image_bytes: bytes | None
     image_mime_type: str | None
+    steps: list[dict]
+    plan : dict
+    mode : str
+    workflow_completed: bool | None
+    tool_calls_used: int
 
 
 async def router_node(state: AgentState) -> dict:
-    """Route image requests directly; classify all other queries."""
 
-    # An attached image takes priority over text-based routing.
     if state.get("image_bytes"):
         return {
             "route": "image_understanding",
-            "reason": "An image was supplied with the request.",
+            "reason": "Image supplied with request.",
         }
 
-    decision = await route_query(state["query"])
+    provided_route = state.get("route")
+
+    if provided_route in {
+        "direct",
+        "web_research",
+        "document_rag",
+        "image_understanding",
+    }:
+        return {
+            "route": provided_route,
+            "reason": "Explicitly selected route.",
+        }
 
     return {
-        "route": decision.route,
-        "reason": decision.reason,
+        "route": "react",
+        "reason": "Dynamic agentic tool orchestration.",
     }
-
 
 async def direct_answer_node(state: AgentState) -> dict:
     """Answer general questions using conversation context."""
@@ -151,6 +168,31 @@ async def image_understanding_node(state: AgentState) -> dict:
         "sources": [],
     }
 
+async def react_agent_node(state: AgentState) -> dict:
+
+    raw_document_id = state.get("document_id")
+
+    document_id = (
+        UUID(str(raw_document_id))
+        if raw_document_id
+        else None
+    )
+
+    result = await run_planner_executor(
+        query=state["query"],
+        context=state.get("context", []),
+        document_id=document_id,
+    )
+
+    return {
+        "answer": result["answer"],
+        "sources": result.get("sources", []),
+        "steps": result.get("steps", []),
+        "plan": result.get("plan", {}),
+        "mode": result.get("mode", "direct"),
+        "workflow_completed": result.get("workflow_completed", None),
+        "tool_calls_used": result.get("tool_calls_used", 0),
+    }
 
 def select_route(
     state: AgentState,
@@ -159,6 +201,7 @@ def select_route(
     "web_research",
     "document_rag",
     "image_understanding",
+    "react"
 ]:
     """Select the next node based on the routing decision."""
 
@@ -173,7 +216,7 @@ builder.add_node("direct_answer", direct_answer_node)
 builder.add_node("web_research", web_research_node)
 builder.add_node("document_rag", document_rag_node)
 builder.add_node("image_understanding", image_understanding_node)
-
+builder.add_node("react", react_agent_node)
 # Start with routing.
 builder.add_edge(START, "router")
 
@@ -186,6 +229,7 @@ builder.add_conditional_edges(
         "web_research": "web_research",
         "document_rag": "document_rag",
         "image_understanding": "image_understanding",
+        "react": "react",
     },
 )
 
@@ -194,5 +238,6 @@ builder.add_edge("direct_answer", END)
 builder.add_edge("web_research", END)
 builder.add_edge("document_rag", END)
 builder.add_edge("image_understanding", END)
+builder.add_edge("react", END)
 
 agent_graph = builder.compile()

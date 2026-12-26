@@ -1,0 +1,37 @@
+# Environment files / secrets
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Python
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+*.py[cod]
+
+# Generated data
+backend/data/chroma/
+
+# Node / Next.js
+**/node_modules/
+**/.next/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+
+**/Scripts/
+**/Lib/
+**/Include/
+**/pyvenv.cfg
+backend/data/chroma/

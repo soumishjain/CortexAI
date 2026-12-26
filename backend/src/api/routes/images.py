@@ -9,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agents.vision import answer_image_question
-from src.db.models import Conversation, ImageAsset
+from src.db.models import Conversation, ImageAsset, User
+from src.services.auth_service import get_current_user
 from src.db.session import get_db
 from src.services.message_service import add_message
 
@@ -36,6 +37,7 @@ async def ask_about_image(
     conversation_id: UUID | None = Form(default=None),
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     mime_type = file.content_type
 
@@ -69,13 +71,19 @@ async def ask_about_image(
             )
 
         if conversation_id is None:
-            conversation = Conversation()
+            conversation = Conversation(
+                user_id=current_user.id,
+                title=question[:50] or "Image conversation",
+            )
             db.add(conversation)
             await db.flush()
         else:
             result = await db.execute(
                 select(Conversation)
-                .where(Conversation.id == conversation_id)
+                .where(
+                    Conversation.id == conversation_id,
+                    Conversation.user_id == current_user.id,
+                )
                 .with_for_update()
             )
             conversation = result.scalar_one_or_none()

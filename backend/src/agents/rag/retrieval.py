@@ -22,12 +22,15 @@ def retrieve_document_chunks(
     if not 1 <= k <= 10:
         raise ValueError("k must be between 1 and 10.")
 
-    search_kwargs = {"k": k}
+    if document_id is None:
+        raise ValueError("A document ID is required.")
 
-    if document_id is not None:
-        search_kwargs["filter"] = {
+    search_kwargs = {
+        "k": k,
+        "filter": {
             "document_id": str(document_id)
-        }
+        },
+    }
 
     results = vector_store.similarity_search(
         query,
