@@ -32,6 +32,8 @@ Thumbs.db
 
 **/Scripts/
 **/Lib/
+!frontend/src/lib/
+!frontend/src/lib/**
 **/Include/
 **/pyvenv.cfg
 backend/data/chroma/
