@@ -1,5 +1,6 @@
 import asyncio
 from logging.config import fileConfig
+from sqlalchemy.engine import make_url
 
 from alembic import context
 from sqlalchemy import pool
@@ -15,9 +16,24 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Make sure Alembic uses our application's database URL.
+database_url = make_url(settings.DATABASE_URL)
+
+ssl_required = (
+    database_url.query.get("ssl") == "require"
+    or database_url.query.get("sslmode") == "require"
+)
+
+clean_query = {
+    key: value
+    for key, value in database_url.query.items()
+    if key not in ("ssl", "sslmode", "channel_binding")
+}
+
+database_url = database_url.set(query=clean_query)
+
 config.set_main_option(
     "sqlalchemy.url",
-    settings.DATABASE_URL.replace("%", "%%"),
+    database_url.render_as_string(hide_password=False).replace("%", "%%"),
 )
 
 target_metadata = Base.metadata
@@ -25,7 +41,7 @@ target_metadata = Base.metadata
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=settings.DATABASE_URL,
+        url=database_url.render_as_string(hide_password=False),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -52,6 +68,7 @@ async def run_async_migrations() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args={"ssl": "require"} if ssl_required else {},
     )
 
     async with connectable.connect() as connection:
