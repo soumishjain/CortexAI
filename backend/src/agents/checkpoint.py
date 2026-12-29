@@ -17,7 +17,7 @@ async def checkpoint_lifespan():
     clean_query = {
         key: value
         for key, value in database_url.query.items()
-        if key not in ("ssl", "sslmode")
+        if key not in ("ssl", "sslmode", "channel_binding")
     }
 
     # psycopg uses sslmode=require.

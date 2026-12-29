@@ -23,7 +23,7 @@ ssl_required = (
 clean_query = {
     key: value
     for key, value in database_url.query.items()
-    if key not in ("ssl", "sslmode")
+    if key not in ("ssl", "sslmode", "channel_binding")
 }
 
 database_url = database_url.set(query=clean_query)
