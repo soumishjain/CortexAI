@@ -23,13 +23,20 @@ ssl_required = (
     or database_url.query.get("sslmode") == "require"
 )
 
+database_url = make_url(settings.DATABASE_URL)
+
 clean_query = {
     key: value
     for key, value in database_url.query.items()
     if key not in ("ssl", "sslmode", "channel_binding")
 }
 
-database_url = database_url.set(query=clean_query)
+clean_query["sslmode"] = "require"
+
+database_url = database_url.set(
+    drivername="postgresql+psycopg",
+    query=clean_query
+)
 
 config.set_main_option(
     "sqlalchemy.url",
@@ -68,7 +75,6 @@ async def run_async_migrations() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
-        connect_args={"ssl": "require"} if ssl_required else {},
     )
 
     async with connectable.connect() as connection:

@@ -49,7 +49,7 @@ app.add_middleware(
     secret_key=settings.SESSION_SECRET,
     session_cookie="cortexai_session",
     max_age=60 * 60 * 24 * 7,
-    same_site="lax",
+    same_site="none",
     https_only=True,  
 )
 
