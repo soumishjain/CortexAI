@@ -50,7 +50,7 @@ app.add_middleware(
     session_cookie="cortexai_session",
     max_age=60 * 60 * 24 * 7,
     same_site="lax",
-    https_only=False,  # Local HTTP development only
+    https_only=True,  
 )
 
 app.include_router(api_router)
